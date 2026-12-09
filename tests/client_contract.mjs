@@ -216,5 +216,61 @@ if (panelReg && typeof panelReg.comp === 'function') {
   ok(typeof (mod && mod.UsagePanel) === 'function', '导出了 UsagePanel')
 }
 
+// ── 选用路径（S1 / 02）─────────────────────────────────────────────────────────
+// 回归点：
+//   · 主钮/推荐条曾静默 pick(models[0]) —— 多模型时选错模型还神不知鬼不觉；
+//   · currentSessionId 取不到时回退 ids[0] —— 「没有打开的会话」会被悄悄投到随机会话；
+//   · onSelectModel 成功无任何本页回执 —— 以为失败会重复点、以为成功在别处生效。
+// 这些纯逻辑单独导出后，契约测试能钉死「无会话零误投 / 连点只发一次 / 单模型写明 modelId」。
+{
+  const pickActionOf = mod && mod.pickActionOf
+  const feedbackOf = mod && mod.feedbackOf
+  const sessionTitleOf = mod && mod.sessionTitleOf
+  ok(typeof pickActionOf === 'function', '导出了 pickActionOf（选用动作纯逻辑）')
+  ok(typeof feedbackOf === 'function', '导出了 feedbackOf（回执纯逻辑）')
+  ok(typeof sessionTitleOf === 'function', '导出了 sessionTitleOf（目标会话标题纯逻辑）')
+  if (typeof pickActionOf === 'function') {
+    const P = (models) => ({ providerId: 'p1', state: 'IDLE', configured: true, models })
+    // 验收 A3：「无会话不投」—— 不论单/多模型，取不到当前会话一律不开投
+    ok(pickActionOf(P([{ modelId: 'a' }]), '').action === 'error', '无当前会话 + 单模型 → error（不静默投）')
+    ok(pickActionOf(P([{ modelId: 'a' }, { modelId: 'b' }]), '').action === 'error', '无当前会话 + 多模型 → error（不静默投）')
+    ok(pickActionOf(P([{ modelId: 'a' }]), undefined).action === 'error', 'undefined 会话 id → error')
+    ok(pickActionOf(null, 's1').action === 'error', 'provider 为空 → error')
+    // 验收 A9：「无空回退」—— 多模型时主路径只能展开，绝不替用户选 models[0]
+    const many = pickActionOf(P([{ modelId: 'a' }, { modelId: 'b' }]), 's1')
+    ok(many.action === 'expand', '多模型主按钮 → expand（不选用）')
+    ok(!many.modelId, '多模型主按钮不带 modelId（绝不静默 models[0]）')
+    // 单模型：恰恰在这时可以直选，且模型 id 必须写明在动作里
+    const one = pickActionOf(P([{ modelId: 'deepseek-v4' }]), 's1')
+    ok(one.action === 'select' && one.modelId === 'deepseek-v4' && one.providerId === 'p1' && one.sessionId === 's1',
+      '单模型 → select 且带明示 modelId（' + JSON.stringify(one) + '）')
+    ok(pickActionOf(P([]), 's1').action === 'error', '模型数为 0 → error（不空投）')
+  }
+  if (typeof feedbackOf === 'function') {
+    const okFb = feedbackOf({ ok: true, sessionId: 's1', providerId: 'p1', modelId: 'deepseek-v4', previousModelId: 'old-m' }, 1700000000000)
+    ok(okFb.tone === 'ok' && okFb.providerId === 'p1' && okFb.modelId === 'deepseek-v4' && okFb.sessionId === 's1'
+      && okFb.previousModelId === 'old-m' && okFb.at === 1700000000000,
+      '成功 → 绿条字段齐（会话/provider/model/原模型/时间）')
+    ok(okFb.text.includes('已切换') && okFb.text.includes('deepseek-v4'), '成功文案含目标与「已切换」')
+    const badFb = feedbackOf({ ok: false, sessionId: 's1', providerId: 'p1', modelId: 'deepseek-v4', error: 'NO_ADAPTER: no adapter registered' }, 1700000000000)
+    ok(badFb.tone === 'err' && badFb.error.includes('NO_ADAPTER'), '失败 → 红条保留原始错误原文')
+    ok(badFb.text.includes('切换失败'), '失败文案明示「切换失败」')
+    ok(badFb.canRetry === true && badFb.providerId === 'p1' && badFb.modelId === 'deepseek-v4', '失败带同 provider/model 的重试参数')
+    ok(feedbackOf(null, 1) === null, '空事件 → null（不渲染空条）')
+    ok(feedbackOf({}, 1) === null, '无成败标记 → null')
+  }
+  if (typeof sessionTitleOf === 'function') {
+    ok(sessionTitleOf({ title: '修登录', id: 'x1' }) === '修登录', '有标题 → 用标题')
+    ok(sessionTitleOf({ id: 'x1' }) === 'x1', '无标题 → 回落 id')
+    ok(sessionTitleOf({ title: '   ', id: 'x1' }) === 'x1', '空白标题 → 回落 id')
+    ok(sessionTitleOf(null) === '', '空会话 → 空串')
+  }
+  // 源码静态断言：静默 models[0] 选用与 ids[0] 回退不得复活
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  ok(!/pick\(p,\s*p\.models\[0\]/.test(src), '源码无 pick(p, p.models[0]) 静默选用残留')
+  ok(!/ids\[0\]/.test(src), '源码无 ids[0] 回退残留')
+  ok(/exports\.pickActionOf/.test(src) && /exports\.feedbackOf/.test(src), '纯逻辑确已导出')
+}
+
 console.log(`\n=== 结果：${fail === 0 ? '全部通过' : fail + ' 项失败'} ===`)
 process.exit(fail === 0 ? 0 : 1)
