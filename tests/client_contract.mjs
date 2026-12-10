@@ -388,5 +388,55 @@ if (panelReg && typeof panelReg.comp === 'function') {
   ok(/exports\.pickActionOf/.test(src) && /exports\.feedbackOf/.test(src), '纯逻辑确已导出')
 }
 
+// ── 逐行换安全对齐（S4 / 05）──────────────────────────────────────────────────
+// 回归点（01 审计 3-1/3-2/3-3/3-10）：
+//   · 逐行「换」曾无预演直接写盘，与批量换安全等级倒挂；
+//   · 目标曾预选字典序首项，误点「确定」即换到任意供应商；
+//   · 逐行换回执塞进「补定义」同步结果表混名；
+//   · volatile 只在批量预演里警告，逐行行内看不见。
+// 状态机与模型清单抽成纯逻辑钉死；scan 侧 volatile/modelIds 用源码断言（EFFECTIVE 行已有 planRewrite volatile）。
+{
+  const rowSwapStepOf = mod && mod.rowSwapStepOf
+  const modelListOf = mod && mod.modelListOf
+  ok(typeof rowSwapStepOf === 'function', '导出了 rowSwapStepOf（逐行换状态机）')
+  ok(typeof modelListOf === 'function', '导出了 modelListOf（目标供应商模型清单）')
+  if (typeof rowSwapStepOf === 'function') {
+    const base = { from: 'a', to: '', model: '', preview: null, file: 'f', line: 1 }
+    ok(rowSwapStepOf(base).step === 'pick', '未选目标 → pick 步（不预选，确认不可达）')
+    ok(rowSwapStepOf(Object.assign({}, base, { to: 'b' })).step === 'preview', '选了目标未预演 → preview 步（先预演）')
+    ok(rowSwapStepOf(Object.assign({}, base, { to: 'b', preview: { edits: [{ file: 'f', line: 1 }] } })).step === 'confirm',
+      '预演命中本行 → confirm 步（可确认）')
+    ok(rowSwapStepOf(Object.assign({}, base, { to: 'b', preview: { edits: [{ file: 'other', line: 9 }] } })).step === 'preview',
+      '预演未命中本行/file 对不上 → 退回 preview（不猜着改）')
+    ok(rowSwapStepOf(Object.assign({}, base, { to: 'b', file: '', preview: { edits: [{ file: 'f', line: 1 }] } })).step === 'preview',
+      '没锁定行（file 空）→ preview（不猜行，绝不到确认）')
+    ok(rowSwapStepOf(Object.assign({}, base, { to: 'b', preview: { edits: [] }, model: 'm1' })).step === 'preview',
+      '预演空 edits → preview（不写盘）')
+    ok(rowSwapStepOf(Object.assign({}, base, { to: 'a' })).step === 'pick', '目标=当前供应商 → pick（同家不换）')
+    ok(rowSwapStepOf(null).step === 'pick', '空状态 → pick（不抛）')
+  }
+  if (typeof modelListOf === 'function') {
+    const ov = {
+      profiles: [{ providers: [{ name: 'b', modelIds: ['b-1', 'b-2'] }, { name: 'a', modelIds: null }] }],
+      providers: [
+        { name: 'b', meta: { models: 'b-1,b-3' } },
+        { name: 'c', meta: { models: '' } },
+      ],
+    }
+    const lb = modelListOf(ov, 'b')
+    ok(Array.isArray(lb) && lb.includes('b-1') && lb.includes('b-2'), '清单含 profiles[].providers[].modelIds：' + JSON.stringify(lb))
+    ok(modelListOf(ov, 'a').length === 0, '无清单时空数组 → 前端退回自由文本')
+    ok(modelListOf(ov, 'nope').length === 0, '未知供应商 → 空数组（不抛）')
+    ok(modelListOf(null, 'b').length === 0, 'overview 为空 → 空数组')
+  }
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const scanSrc = readFileSync(new URL('../lib/scan.js', import.meta.url), 'utf8')
+  ok(!/swapTargets\[0\]/.test(src), '源码无 swapTargets[0] 预选残留（目标永不预填）')
+  ok(src.includes("volatile ? SubItem('注意'"), '逐行副行源码带 volatile 行内标记')
+  ok(scanSrc.includes("volatile: r.kind === 'overlay' || r.kind === 'plugin-patch'"), 'scan refs 行注 volatile（与 planRewrite 同口径）')
+  ok(scanSrc.includes('modelIds'), 'scan 下发 modelIds 清单（overview 源头）')
+  ok(/exports\.rowSwapStepOf/.test(src) && /exports\.modelListOf/.test(src), 'S4 纯逻辑确已导出')
+}
+
 console.log(`\n=== 结果：${fail === 0 ? '全部通过' : fail + ' 项失败'} ===`)
 process.exit(fail === 0 ? 0 : 1)

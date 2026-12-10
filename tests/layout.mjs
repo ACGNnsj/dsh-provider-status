@@ -374,8 +374,15 @@ if (swapBtn && swapBtn.p && typeof swapBtn.p.onClick === 'function') {
     const rows4 = rowsOf(t4[refsIdx])
     const editRow = rows4.find((tr) => textOf(tr).includes('把这一处换成'))
     ok(!!editRow, '点「换」后这一行的副行变成编辑区（选 provider + 模型）')
-    ok(!!editRow && textOf(editRow).includes('确定'), '编辑区有「确定」按钮')
+    ok(!!editRow && textOf(editRow).includes('确认换这一行'), '编辑区有「确认换这一行」按钮（S4 改名，与批量换同级）')
     ok(!!editRow && textOf(editRow).includes('只改这一行'), '编辑区说明了只影响这一处')
+    // S4：点「换」不预选目标 → 确认钮 disabled 不可达；预演钮也先灰着
+    const btnsIn = []
+    walk(editRow, (n) => { if (n.t === 'button') btnsIn.push(n) })
+    const confirmBtn = btnsIn.find((b) => textOf(b).includes('确认换这一行'))
+    const previewBtn = btnsIn.find((b) => textOf(b).trim() === '预演')
+    ok(!!confirmBtn && confirmBtn.p.disabled === true, '未选目标时「确认换这一行」不可达（disabled）')
+    ok(!!previewBtn && previewBtn.p.disabled === true, '未选目标时「预演」不可达（disabled）')
     // 别的行不该跟着变成编辑区（只能选中的那一行展开）
     const editing = rows4.filter((tr) => textOf(tr).includes('把这一处换成'))
     ok(editing.length === 1, '只有被点的那一行展开编辑区（实际 ' + editing.length + ' 行）')
