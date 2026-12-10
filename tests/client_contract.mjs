@@ -226,7 +226,13 @@ if (panelReg && typeof panelReg.comp === 'function') {
   const pickActionOf = mod && mod.pickActionOf
   const feedbackOf = mod && mod.feedbackOf
   const sessionTitleOf = mod && mod.sessionTitleOf
+  const pickGateOf = mod && mod.pickGateOf
+  const rankReasonOf = mod && mod.rankReasonOf
+  const dormantNoteOf = mod && mod.dormantNoteOf
   ok(typeof pickActionOf === 'function', '导出了 pickActionOf（选用动作纯逻辑）')
+  ok(typeof pickGateOf === 'function', '导出了 pickGateOf（选用门槛单点判定）')
+  ok(typeof rankReasonOf === 'function', '导出了 rankReasonOf（排序理由）')
+  ok(typeof dormantNoteOf === 'function', '导出了 dormantNoteOf（未配置分组隔断）')
   ok(typeof feedbackOf === 'function', '导出了 feedbackOf（回执纯逻辑）')
   ok(typeof sessionTitleOf === 'function', '导出了 sessionTitleOf（目标会话标题纯逻辑）')
   if (typeof pickActionOf === 'function') {
@@ -244,7 +250,50 @@ if (panelReg && typeof panelReg.comp === 'function') {
     const one = pickActionOf(P([{ modelId: 'deepseek-v4' }]), 's1')
     ok(one.action === 'select' && one.modelId === 'deepseek-v4' && one.providerId === 'p1' && one.sessionId === 's1',
       '单模型 → select 且带明示 modelId（' + JSON.stringify(one) + '）')
-    ok(pickActionOf(P([]), 's1').action === 'error', '模型数为 0 → error（不空投）')
+    ok(pickActionOf(P([]), 's1').action === 'nomodel', '模型数为 0 → nomodel（不空投，也不误报「没开会话」）')
+  }
+  if (typeof pickGateOf === 'function') {
+    // 验收 A10/A11：门槛单点判定，卡片与表格对同一 provider 必须同结论
+    const base = { providerId: 'p1', state: 'IDLE', configured: true, models: [{ modelId: 'a' }] }
+    ok(pickGateOf(base).enabled === true, 'IDLE + 已配置 + 非 dormant → 可选用')
+    const cases = [
+      [Object.assign({}, base, { configured: false }), '配置里没有'],
+      [Object.assign({}, base, { dormant: true }), '未配置的厂商'],
+      [Object.assign({}, base, { state: 'BUSY' }), '占用中'],
+      [Object.assign({}, base, { state: 'WARM' }), '近期活跃'],
+      [Object.assign({}, base, { state: 'INVALID' }), '不可用'],
+      [null, '没有渠道数据'],
+    ]
+    for (const [p, hint] of cases) {
+      const g = pickGateOf(p)
+      ok(g.enabled === false, '不可选用：' + hint)
+      ok(typeof g.reason === 'string' && g.reason.length > 0, '不可选用必须写原因：' + hint + ' → ' + g.reason)
+    }
+    // 同一对象判定两次必须同结论（无隐藏状态、无随机）
+    const once = pickGateOf(base), twice = pickGateOf(Object.assign({}, base))
+    ok(once.enabled === twice.enabled && once.reason === twice.reason, '同一 provider 反复判定结论一致（双视图同源）')
+  }
+  if (typeof rankReasonOf === 'function') {
+    ok(rankReasonOf({ state: 'IDLE', idleDurationMs: null }) === '从未占用', '从未占用 → 从未占用')
+    ok(rankReasonOf({ state: 'IDLE', idleDurationMs: 3 * 60000 }) === '闲置 3m', '闲置 3 分钟 → 闲置 3m')
+    ok(rankReasonOf({ state: 'IDLE', idleDurationMs: 5 * 3600000 }) === '闲置 5h', '闲置 5 小时 → 闲置 5h')
+    ok(rankReasonOf({ state: 'IDLE', idleDurationMs: 3 * 86400000 }) === '闲置 3d', '闲置 3 天 → 闲置 3d')
+    ok(rankReasonOf({ state: 'BUSY', busyCount: 2 }) === '占用 2 个会话', '占用 → 占用 N 个会话')
+    ok(rankReasonOf({ state: 'INVALID' }) === '不可用', '不可用 → 不可用')
+    ok(typeof rankReasonOf({ state: 'WARM', lastActiveAt: Date.now() - 60000 }) === 'string', '近期活跃给得出理由')
+  }
+  if (typeof dormantNoteOf === 'function') {
+    // 隔断行只在首个 dormant 前出现一次，说明里带 dormant 计数、提示先配凭据
+    const list = [
+      { providerId: 'a' }, { providerId: 'b' },
+      { providerId: 'c', dormant: true }, { providerId: 'd', dormant: true },
+    ]
+    ok(dormantNoteOf(list[0], 0, list) === null, '已配置行不给隔断')
+    ok(dormantNoteOf(list[3], 3, list) === null, '非首个 dormant 行不重复给隔断')
+    const note = dormantNoteOf(list[2], 2, list)
+    ok(typeof note === 'string' && note.includes('2 个'), '首个 dormant 行给隔断且带计数：' + note)
+    ok(note && note.includes('配好凭据'), '隔断说明提示先配凭据：' + note)
+    ok(dormantNoteOf(list[0], 0, [{ providerId: 'x' }]) === null, '全已配置时无隔断')
   }
   if (typeof feedbackOf === 'function') {
     const okFb = feedbackOf({ ok: true, sessionId: 's1', providerId: 'p1', modelId: 'deepseek-v4', previousModelId: 'old-m' }, 1700000000000)
