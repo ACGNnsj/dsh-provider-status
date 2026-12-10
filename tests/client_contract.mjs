@@ -439,4 +439,73 @@ if (panelReg && typeof panelReg.comp === 'function') {
 }
 
 console.log(`\n=== 结果：${fail === 0 ? '全部通过' : fail + ' 项失败'} ===`)
+// ── 审计定位与分流（S5 / 06）──────────────────────────────────────────────
+// 回归点（01 审计 3-4～3-7）：悬空计数页签无角标；引用表无筛选/搜索、图例只在表尾；
+// 悬空行无法一键带入处置；「一键同步（补定义）」名实错位、三动作无分流说明。
+{
+  const auditDanglingCountOf = mod && mod.auditDanglingCountOf
+  const auditVerdictFilterOf = mod && mod.auditVerdictFilterOf
+  const auditSearchTextOf = mod && mod.auditSearchTextOf
+  const auditCountsOf = mod && mod.auditCountsOf
+  const auditRowActionOf = mod && mod.auditRowActionOf
+  ok(typeof auditDanglingCountOf === 'function', '导出了 auditDanglingCountOf（页签角标计数）')
+  ok(typeof auditVerdictFilterOf === 'function', '导出了 auditVerdictFilterOf（判定筛选）')
+  ok(typeof auditSearchTextOf === 'function', '导出了 auditSearchTextOf（搜索文本）')
+  ok(typeof auditCountsOf === 'function', '导出了 auditCountsOf（角标/筛选/计数同源）')
+  ok(typeof auditRowActionOf === 'function', '导出了 auditRowActionOf（悬空行带入判定）')
+  const rows = [
+    { provider: 'magpie', profile: 'desktop', model: 'm1', kind: 'profile', verdict: 'dangling', ignored: false },
+    { provider: 'magpie-responses', profile: 'headless', model: 'm2', kind: 'profile', verdict: 'dangling', ignored: true },
+    { provider: 'easy-cliproxyapi', profile: 'headless', model: '', kind: 'overlay', verdict: 'missing', ignored: false },
+    { provider: 'magpie', profile: 'bili-duty', model: 'm3', kind: 'profile', verdict: 'ok', ignored: false },
+    { provider: 'DeepSeek-Pro', profile: 'desktop', model: 'deepseek-chat', kind: 'profile', verdict: 'ok', ignored: false },
+  ]
+  if (typeof auditDanglingCountOf === 'function') {
+    ok(auditDanglingCountOf(rows) === 1, '角标计数只数未忽略悬空（ignored 不计）')
+    ok(auditDanglingCountOf({ refs: rows }) === 1, '入参为 refs 结果对象 → 同样只数未忽略悬空')
+    ok(auditDanglingCountOf(null) === 0 && auditDanglingCountOf({}) === 0 && auditDanglingCountOf({ refs: 'x' }) === 0, '无数据 → 0（不抛）')
+  }
+  if (typeof auditVerdictFilterOf === 'function') {
+    ok(auditVerdictFilterOf(rows, 'only-dangling').length === 1, '仅悬空 → 只留悬空·可补未忽略行')
+    ok(auditVerdictFilterOf(rows, 'only-missing').length === 1, '仅缺定义 → 只留缺定义行')
+    ok(auditVerdictFilterOf(rows, 'all').length === rows.length, '全部 → 不过滤')
+    ok(auditVerdictFilterOf(null, 'only-dangling').length === 0, '空输入 → 空数组（不抛）')
+  }
+  if (typeof auditSearchTextOf === 'function') {
+    const hit = (q) => auditVerdictFilterOf && auditVerdictFilterOf(rows, 'all', q).length
+    ok(typeof auditSearchTextOf(rows[0]) === 'string' && auditSearchTextOf(rows[0]).includes('magpie'), '搜索文本含 provider')
+    ok(auditSearchTextOf(rows[4]).includes('DeepSeek-Pro') && auditSearchTextOf(rows[4]).includes('deepseek-chat'), '搜索文本含显示名与模型')
+    ok(hit('magpie') === 3, '搜 magpie → 命中有忽略行在内的 3 行（搜索不先丢忽略）')
+    ok(hit('desktop') === 2, '搜 profile desktop → 2 行')
+    ok(hit('m1') === 1, '搜模型 m1 → 1 行')
+    ok(hit('') === rows.length && hit('  ') === rows.length, '空/空白 query → 不过滤')
+  }
+  if (typeof auditCountsOf === 'function') {
+    const cc = auditCountsOf(rows)
+    ok(cc.dangling === 1 && cc.total === rows.length, 'counts 含悬空数与总数：' + JSON.stringify(cc))
+    ok(cc.byVerdict && cc.byVerdict.dangling === 2 && cc.byVerdict.missing === 1 && cc.byVerdict.ok === 2,
+      'byVerdict 原样计数（含已忽略），与角标口径分开写明：' + JSON.stringify(cc.byVerdict))
+    const c0 = auditCountsOf(null)
+    ok(c0.dangling === 0 && c0.total === 0 && c0.byVerdict, '空输入 counts 兜底（不抛）')
+  }
+  if (typeof auditRowActionOf === 'function') {
+    ok(auditRowActionOf({ verdict: 'dangling', ignored: false, provider: 'a' }) === 'sync',
+      '未忽略悬空 → 带入补定义计划')
+    ok(auditRowActionOf({ verdict: 'dangling', ignored: true, provider: 'a' }) === '',
+      '已忽略悬空 → 无带入（先恢复再处置）')
+    ok(auditRowActionOf({ verdict: 'ok', ignored: false, provider: 'a' }) === 'swap',
+      '正常行 → 带入批量换「从」')
+    ok(auditRowActionOf({ verdict: 'missing', ignored: false, provider: 'a' }) === 'swap',
+      '缺定义行 → 带入批量换「从」')
+    ok(auditRowActionOf(null) === '' && auditRowActionOf({}) === '', '空行 → 空（不抛）')
+  }
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  ok(/exports\.auditDanglingCountOf/.test(src) && /exports\.auditCountsOf/.test(src), 'S5 纯逻辑确已导出')
+  ok(src.includes('生成补定义计划'), '补定义按钮改名为名实相符文案「生成补定义计划」')
+  ok(!src.includes("'一键同步（补定义）'"), '旧按钮名「一键同步（补定义）」不得作为按钮文案残留')
+  ok(src.includes('auditDanglingCountOf(refs)'), '页签角标与审计页计数同源（auditDanglingCountOf(refs)）')
+  ok(src.includes('判定口径：'), '判定图例贴表头（源码含「判定口径：」）')
+  ok(src.includes('三个动作的分工'), '三动作分流说明出现（源码含「三个动作的分工」）')
+}
+
 process.exit(fail === 0 ? 0 : 1)
