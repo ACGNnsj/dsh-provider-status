@@ -216,6 +216,73 @@ if (panelReg && typeof panelReg.comp === 'function') {
   ok(typeof (mod && mod.UsagePanel) === 'function', '导出了 UsagePanel')
 }
 
+// ── 用量讲法（S3 / 04）──────────────────────────────────────────────────────
+// 回归点（05 原型 §3）：切窗旧数必须清（占位文案在源码）、零桶恒显、partial 两层同讲法、
+// 未覆盖置底不补算。每处都留源码/纯逻辑断言，真机只验呈现不猜口径。
+{
+  const windowTextOf = mod && mod.usageWindowText
+  const exactNumOf = mod && mod.usageExactNum
+  const bucketTextOf = mod && mod.usageBucketText
+  const partialNoteOf = mod && mod.usagePartialNote
+  const barPctOf = mod && mod.usageBarPct
+  const uncoveredOf = mod && mod.usageUncoveredOf
+  ok(typeof windowTextOf === 'function', '导出了 usageWindowText（常驻窗口行文案）')
+  ok(typeof exactNumOf === 'function', '导出了 usageExactNum（精确千分位）')
+  ok(typeof bucketTextOf === 'function', '导出了 usageBucketText（精确/缩写切换）')
+  ok(typeof partialNoteOf === 'function', '导出了 usagePartialNote（partial 行内讲法）')
+  ok(typeof barPctOf === 'function', '导出了 usageBarPct（占比条段宽）')
+  ok(typeof uncoveredOf === 'function', '导出了 usageUncoveredOf（未覆盖量行）')
+  if (typeof windowTextOf === 'function') {
+    ok(windowTextOf('7d', { from: '2026-12-04', to: '2026-12-10' }) === '近 7 天（2026-12-04 ～ 2026-12-10）',
+      '窗口行带日期范围：' + windowTextOf('7d', { from: '2026-12-04', to: '2026-12-10' }))
+    ok(windowTextOf('today', { from: '2026-12-10', to: '2026-12-10' }) === '今天（2026-12-10）',
+      '单日窗口只写一个日期')
+    ok(windowTextOf('all', { from: null, to: null }) === '全部', '全部窗口无日期范围时只写窗口名')
+  }
+  if (typeof exactNumOf === 'function') {
+    ok(exactNumOf(19000000) === '19,000,000', '精确值千分位：' + exactNumOf(19000000))
+    ok(exactNumOf(undefined) === '0', '精确值 undefined → 0（不渲染 NaN）')
+  }
+  if (typeof bucketTextOf === 'function') {
+    ok(bucketTextOf(12345, true) === '12,345', '精确模式走千分位')
+    ok(bucketTextOf(12345, false) === '12.3K', '缩写模式沿用 usageFmtNum 契约')
+  }
+  if (typeof partialNoteOf === 'function') {
+    const note = partialNoteOf({ requests: 42 })
+    ok(note.includes('仅明确归属 42 次'), 'partial 行内讲法含明确归属次数：' + note)
+    ok(note.includes('未硬分摊') && note.includes('不会等于汇总'), 'partial 行内讲法明说未分摊、行和≠汇总')
+    ok(partialNoteOf({}).includes('仅含明确归属部分'), '没数字时只讲口径不硬凑次数')
+    ok(partialNoteOf(null).includes('未硬分摊'), 'partial 讲法空对象不抛')
+  }
+  if (typeof barPctOf === 'function') {
+    ok(barPctOf(50, 100) === 50, '占比条段宽 50/100 → 50')
+    ok(barPctOf(0, 100) === 0, '零桶段宽 0（由芯片承担为零含义）')
+    ok(barPctOf(10, 0) === 0, '总量为 0 时段宽 0（不除零）')
+    ok(barPctOf(150, 100) === 100, '占比超界钳到 100')
+  }
+  if (typeof uncoveredOf === 'function') {
+    ok(uncoveredOf({ totalTokens: 100, attributedTokens: 100, uncoveredActive: 0 }) === null,
+      '无差额无未覆盖会话时不出未覆盖行')
+    const u = uncoveredOf({ totalTokens: 1250000, attributedTokens: 1000000, uncoveredActive: 3 })
+    ok(u && u.diff === 250000 && u.count === 3, '未覆盖行带差额与会话数：' + JSON.stringify(u))
+    ok(u && u.text.includes('250.0K') && u.text.includes('250,000'), '未覆盖行同显缩写与精确差额')
+    ok(u && u.text.includes('没有细分不是 0，也不补算') && u.text.includes('没有四桶拆分'),
+      '未覆盖行明说不补算、无四桶拆分')
+  }
+  // 源码级回归（真机验收对照）：切窗清数占位、零值虚线 chip、aria-expanded 真 button、双空态、live 播报。
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const usageSrc = src.slice(src.indexOf('function UsagePanel'), src.indexOf('function PanelInner'))
+  ok(usageSrc.includes('上一窗口数据已清除，此刻空白不是本窗为零'), '切窗占位明说「空白不是本窗为零」')
+  ok(usageSrc.includes('borderStyle: \'dashed\'') || (usageSrc.includes('dashed') && usageSrc.includes('zeroChipStyle')),
+    '零值桶虚线 chip 样式在源码（恒显不消失）')
+  ok(usageSrc.includes("'aria-expanded'") && usageSrc.includes("type: 'button'"), '展开/收起是真 button + aria-expanded')
+  ok(usageSrc.includes("'aria-live': 'polite'"), '常驻窗口行带 aria-live 播报')
+  ok(usageSrc.includes('清除搜索，显示全部'), '搜索无命中空态带清除动作')
+  ok(usageSrc.includes('）里没有用量数据'), '窗口真无数据空态与搜索空态分开')
+  ok(usageSrc.includes('展开全部') && usageSrc.includes('收起全部'), '展开全部/收起全部在源码')
+  ok(usageSrc.includes('搜索命中'), '搜索命中徽章/计数在源码')
+}
+
 // ── 选用路径（S1 / 02）─────────────────────────────────────────────────────────
 // 回归点：
 //   · 主钮/推荐条曾静默 pick(models[0]) —— 多模型时选错模型还神不知鬼不觉；
