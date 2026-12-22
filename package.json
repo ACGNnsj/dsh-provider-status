@@ -11,6 +11,10 @@
     "type": "git",
     "url": "https://github.com/ACGNnsj/dsh-provider-status.git"
   },
+  "homepage": "https://github.com/ACGNnsj/dsh-provider-status#readme",
+  "bugs": {
+    "url": "https://github.com/ACGNnsj/dsh-provider-status/issues"
+  },
   "type": "module",
   "keywords": [
     "deepseek-harness",
@@ -34,7 +38,6 @@
   },
   "files": [
     "lib",
-    "tests",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"
@@ -52,6 +55,10 @@
     "test:layout": "node tests/layout.mjs",
     "sync": "node tests/sync.mjs",
     "sync:apply": "node tests/sync.mjs --apply"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   },
   "dsh": {
     "bundle": {
